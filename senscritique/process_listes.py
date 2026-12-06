@@ -3,22 +3,35 @@ from senscritique.api import graphql_query
 PAGE_SIZE = 100
 
 LISTS_QUERY = """
-query UserLists($username: String!, $limit: Int, $offset: Int, $productsLimit: Int, $productsOffset: Int) {
+query UserListsCreated($username: String!, $limit: Int, $offset: Int, $productsLimit: Int, $productsOffset: Int) {
   user(username: $username) {
-    lists(limit: $limit, offset: $offset) {
-      id
-      label
-      url
-      listSubtype
-      description
-      products(limit: $productsLimit, offset: $productsOffset) {
-        annotation
-        product { id title url }
+    listsCreated(limit: $limit, offset: $offset) {
+      total
+      items {
+        id
+        label
+        url
+        listSubtype
+        description
+        products(limit: $productsLimit, offset: $productsOffset) {
+          annotation
+          product { id title url }
+        }
       }
     }
   }
 }
 """
+
+
+def get_kind(url):
+    if not url:
+        return 'list'
+    if '/top/resultats/' in url:
+        return 'poll'
+    if '/top/' in url:
+        return 'top'
+    return 'list'
 
 
 def fetch_lists_page(user_name, lists_offset, products_offset=0):
@@ -31,7 +44,7 @@ def fetch_lists_page(user_name, lists_offset, products_offset=0):
             'productsLimit': PAGE_SIZE,
             'productsOffset': products_offset,
         },
-    )['user']['lists']
+    )['user']['listsCreated']
 
 
 def add_products(elements, entries, verbose=False):
@@ -51,44 +64,47 @@ def parse_listes(user_name='wok', verbose=False):
     lists_offset = 0
 
     while True:
-        listes = fetch_lists_page(user_name, lists_offset)
+        result = fetch_lists_page(user_name, lists_offset)
+        items = result['items']
 
-        for liste in listes:
-            liste_id = str(liste['id'])
-            products = liste.get('products') or []
+        for item in items:
+            item_id = str(item['id'])
+            products = item.get('products') or []
 
             elements = {}
             add_products(elements, products, verbose=verbose)
 
-            data[liste_id] = {
-                'name': liste.get('label'),
-                'link': liste.get('url'),
-                'category': liste.get('listSubtype'),
-                'description': liste.get('description'),
+            data[item_id] = {
+                'name': item.get('label'),
+                'link': item.get('url'),
+                'kind': get_kind(item.get('url')),
+                'category': item.get('listSubtype'),
+                'description': item.get('description'),
                 'elements': elements,
                 'products_are_truncated': len(products) == PAGE_SIZE,
                 'lists_offset': lists_offset,
             }
 
             if verbose:
-                print('List n°{}: {}'.format(liste_id, liste.get('label')))
+                print('List n°{}: {}'.format(item_id, item.get('label')))
 
-        if len(listes) < PAGE_SIZE:
-            break
+        total = result.get('total') or 0
         lists_offset += PAGE_SIZE
+        if not items or lists_offset >= total:
+            break
 
-    for liste_id in list(data.keys()):
-        liste = data[liste_id]
-        lists_offset = liste.pop('lists_offset')
-        truncated = liste.pop('products_are_truncated')
+    for item_id in list(data.keys()):
+        item = data[item_id]
+        lists_offset = item.pop('lists_offset')
+        truncated = item.pop('products_are_truncated')
         if not truncated:
             continue
 
         products_offset = PAGE_SIZE
         while True:
             page = fetch_lists_page(user_name, lists_offset, products_offset)
-            products = page[0].get('products') or []
-            add_products(liste['elements'], products, verbose=verbose)
+            products = page['items'][0].get('products') or []
+            add_products(item['elements'], products, verbose=verbose)
             if len(products) < PAGE_SIZE:
                 break
             products_offset += PAGE_SIZE
