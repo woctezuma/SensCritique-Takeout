@@ -117,6 +117,27 @@ def dispatch_graphql(url, json=None, headers=None, **kwargs):
     if 'review(id' in query:
         return FakeResponse(make_review_payload(json['variables']['id']))
     if 'lists(' in query:
+        lists_offset = json['variables']['offset']
+        products_offset = json['variables']['productsOffset']
+        if lists_offset > 0:
+            return FakeResponse(make_lists_payload([]))
+
+        entries = []
+        if products_offset == 0:
+            entries = [
+                {
+                    'annotation': 'A comment',
+                    'product': {'id': 777, 'title': 'First item', 'url': '/film/a/777'},
+                },
+            ]
+        elif products_offset == 1:
+            entries = [
+                {
+                    'annotation': None,
+                    'product': {'id': 888, 'title': 'Second item', 'url': '/film/b/888'},
+                },
+            ]
+
         listes = [
             {
                 'id': 123,
@@ -124,12 +145,7 @@ def dispatch_graphql(url, json=None, headers=None, **kwargs):
                 'url': '/liste/my_list/123',
                 'listSubtype': 22,
                 'description': 'A description',
-                'products': [
-                    {
-                        'annotation': 'A comment',
-                        'product': {'id': 777, 'title': 'First item', 'url': '/film/a/777'},
-                    },
-                ],
+                'products': entries,
             },
         ]
         return FakeResponse(make_lists_payload(listes))
@@ -213,6 +229,23 @@ class TestParseListes(unittest.TestCase):
         self.assertEqual(liste['description'], 'A description')
         self.assertEqual(liste['elements']['777']['name'], 'First item')
         self.assertEqual(liste['elements']['777']['comment'], 'A comment')
+
+    def test_parse_listes_paginates_products(self):
+        import senscritique.process_listes as process_listes
+
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch.object(
+            process_listes,
+            'PAGE_SIZE',
+            1,
+        ):
+            with mock.patch('requests.post', side_effect=dispatch_graphql):
+                data = parse_listes(user_name='wok')
+
+        liste = data['123']
+        self.assertEqual(set(liste['elements'].keys()), {'777', '888'})
+        self.assertEqual(liste['elements']['888']['name'], 'Second item')
+        self.assertNotIn('products_are_truncated', liste)
+        self.assertNotIn('lists_offset', liste)
 
 
 class TestParseKeyword(unittest.TestCase):
