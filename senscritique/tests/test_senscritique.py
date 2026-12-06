@@ -2,6 +2,10 @@ import unittest
 
 import senscritique
 
+# The legacy endpoint old.senscritique.com no longer serves parseable pages,
+# so tests relying on live data are skipped.
+live_data_required = unittest.skip('requires live data from old.senscritique.com (retired)')
+
 
 class TestSensCritiqueMethods(unittest.TestCase):
     @classmethod
@@ -29,6 +33,7 @@ class TestSensCritiqueMethods(unittest.TestCase):
 
         self.assertDictEqual(downloaded_data, loaded_data)
 
+    @live_data_required
     def test_parse_collection(self):
         data = senscritique.parse(
             user_name=self.test_get_user_example(),
@@ -38,6 +43,7 @@ class TestSensCritiqueMethods(unittest.TestCase):
         senscritique.print_data(data)
         self.assertEqual(len(data), 6)
 
+    @live_data_required
     def test_presence_of_different_item_types(self):
         data = senscritique.parse(
             user_name=self.test_get_user_example(),
@@ -50,6 +56,7 @@ class TestSensCritiqueMethods(unittest.TestCase):
         self.assertIn('videos', all_types)
         self.assertEqual(len(all_types), 2)
 
+    @live_data_required
     def test_parse_critiques(self):
         data = senscritique.parse(
             user_name='MrMez',
@@ -59,6 +66,7 @@ class TestSensCritiqueMethods(unittest.TestCase):
         senscritique.print_data(data)
         self.assertEqual(len(data), 2)
 
+    @live_data_required
     def test_parse_listes(self):
         data = senscritique.parse(user_name='Pop-Dan', data_type='listes', verbose=True)
         senscritique.print_data(data)
