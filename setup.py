@@ -21,9 +21,7 @@ setuptools.setup(
         ],
     },
     install_requires=[
-        'beautifulsoup4',
         'requests',
-        'lxml',
     ],
     test_suite='nose.collector',
     tests_require=['nose'],
