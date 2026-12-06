@@ -50,6 +50,22 @@ import senscritique
 data = senscritique.parse_and_cache(user_name='wok', data_type='listes')
 ```
 
+### Command line
+
+The same data can be downloaded from the command line:
+
+```bash
+python -m senscritique <user_name> <data_type>
+```
+
+For example:
+
+```bash
+python -m senscritique wok collection
+```
+
+The downloaded data is cached as a JSON file in the `data/` folder.
+
 ## References
 
 - [Google Takeout](https://en.wikipedia.org/wiki/Google_Takeout)
@@ -62,10 +78,6 @@ data = senscritique.parse_and_cache(user_name='wok', data_type='listes')
 [build]: <https://github.com/woctezuma/SensCritique-Takeout/actions>
 [build-image]: <https://github.com/woctezuma/SensCritique-Takeout/workflows/Python package/badge.svg?branch=master>
 [publish-image]: <https://github.com/woctezuma/SensCritique-Takeout/workflows/Upload Python Package/badge.svg?branch=master>
-
-[pyup]: <https://pyup.io/repos/github/woctezuma/SensCritique-Takeout/>
-[dependency-image]: <https://pyup.io/repos/github/woctezuma/SensCritique-Takeout/shield.svg>
-[python3-image]: <https://pyup.io/repos/github/woctezuma/SensCritique-Takeout/python-3-shield.svg>
 
 [codecov]: <https://codecov.io/gh/woctezuma/SensCritique-Takeout>
 [codecov-image]: <https://codecov.io/gh/woctezuma/SensCritique-Takeout/branch/master/graph/badge.svg>
