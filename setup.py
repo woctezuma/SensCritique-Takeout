@@ -15,6 +15,11 @@ setuptools.setup(
     url='https://github.com/woctezuma/SensCritique-Takeout',
     download_url='https://github.com/woctezuma/SensCritique-Takeout/archive/0.5.5.tar.gz',
     packages=setuptools.find_packages(),
+    entry_points={
+        'console_scripts': [
+            'senscritique=senscritique.__main__:main',
+        ],
+    },
     install_requires=[
         'beautifulsoup4',
         'requests',
