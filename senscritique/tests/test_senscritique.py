@@ -63,7 +63,10 @@ class TestSensCritiqueMethods(unittest.TestCase):
     def test_parse_listes(self):
         data = senscritique.parse(user_name='Pop-Dan', data_type='listes', verbose=True)
         senscritique.print_data(data)
-        self.assertEqual(len(data), 16)
+        self.assertEqual(len(data), 34)
+        kinds = {element['kind'] for element in data.values()}
+        self.assertIn('list', kinds)
+        self.assertIn('top', kinds)
 
 
 if __name__ == '__main__':

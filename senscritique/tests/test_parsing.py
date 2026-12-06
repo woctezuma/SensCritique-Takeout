@@ -94,8 +94,8 @@ def make_review_payload(review_id):
     }
 
 
-def make_lists_payload(listes):
-    return {'data': {'user': {'lists': listes}}}
+def make_lists_payload(listes, total=None):
+    return {'data': {'user': {'listsCreated': {'total': total if total is not None else len(listes), 'items': listes}}}}
 
 
 def dispatch_graphql(url, json=None, headers=None, **kwargs):
@@ -116,7 +116,7 @@ def dispatch_graphql(url, json=None, headers=None, **kwargs):
         return FakeResponse(make_reviews_payload(items))
     if 'review(id' in query:
         return FakeResponse(make_review_payload(json['variables']['id']))
-    if 'lists(' in query:
+    if 'listsCreated(' in query:
         lists_offset = json['variables']['offset']
         products_offset = json['variables']['productsOffset']
         if lists_offset > 0:
@@ -146,6 +146,14 @@ def dispatch_graphql(url, json=None, headers=None, **kwargs):
                 'listSubtype': 22,
                 'description': 'A description',
                 'products': entries,
+            },
+            {
+                'id': 999,
+                'label': 'My top 10',
+                'url': '/top/my_top_10/999',
+                'listSubtype': 24,
+                'description': None,
+                'products': [],
             },
         ]
         return FakeResponse(make_lists_payload(listes))
@@ -222,13 +230,15 @@ class TestParseListes(unittest.TestCase):
             with mock.patch('requests.post', side_effect=dispatch_graphql):
                 data = parse_listes(user_name='wok')
 
-        self.assertEqual(len(data), 1)
+        self.assertEqual(len(data), 2)
         liste = data['123']
         self.assertEqual(liste['name'], 'My list')
         self.assertEqual(liste['link'], '/liste/my_list/123')
+        self.assertEqual(liste['kind'], 'list')
         self.assertEqual(liste['description'], 'A description')
         self.assertEqual(liste['elements']['777']['name'], 'First item')
         self.assertEqual(liste['elements']['777']['comment'], 'A comment')
+        self.assertEqual(data['999']['kind'], 'top')
 
     def test_parse_listes_paginates_products(self):
         import senscritique.process_listes as process_listes
@@ -246,6 +256,14 @@ class TestParseListes(unittest.TestCase):
         self.assertEqual(liste['elements']['888']['name'], 'Second item')
         self.assertNotIn('products_are_truncated', liste)
         self.assertNotIn('lists_offset', liste)
+
+    def test_get_kind(self):
+        from senscritique.process_listes import get_kind
+
+        self.assertEqual(get_kind('/liste/foo/1'), 'list')
+        self.assertEqual(get_kind('/top/foo/1'), 'top')
+        self.assertEqual(get_kind('/top/resultats/foo/1'), 'poll')
+        self.assertEqual(get_kind(None), 'list')
 
 
 class TestParseKeyword(unittest.TestCase):
