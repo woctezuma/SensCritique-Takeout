@@ -1,94 +1,112 @@
-import requests
-from bs4 import BeautifulSoup
+from senscritique.api import graphql_query
 
-from senscritique.parse_utils import get_item_id, get_num_pages
-from senscritique.utils import get_base_url, get_url_for_liste, read_soup_result
+PAGE_SIZE = 100
+
+LISTS_QUERY = """
+query UserListsCreated($username: String!, $limit: Int, $offset: Int, $productsLimit: Int, $productsOffset: Int) {
+  user(username: $username) {
+    listsCreated(limit: $limit, offset: $offset) {
+      total
+      items {
+        id
+        label
+        url
+        listSubtype
+        description
+        products(limit: $productsLimit, offset: $productsOffset) {
+          annotation
+          product { id title url }
+        }
+      }
+    }
+  }
+}
+"""
 
 
-def get_listes_url(user_name, page_no=1):
-    url = (
-        get_base_url(user_name=user_name) + 'listes/all/all/likes/page-' + str(page_no)
-    )
-    return url
+def get_kind(url):
+    if not url:
+        return 'list'
+    if '/top/resultats/' in url:
+        return 'poll'
+    if '/top/' in url:
+        return 'top'
+    return 'list'
 
 
-def parse_listes_page(user_name='wok', page_no=1, verbose=False):
-    url = get_listes_url(user_name=user_name, page_no=page_no)
-    print(url)
-    soup = BeautifulSoup(requests.get(url).content, 'lxml')
+def fetch_lists_page(user_name, lists_offset, products_offset=0):
+    return graphql_query(
+        LISTS_QUERY,
+        {
+            'username': user_name,
+            'limit': PAGE_SIZE,
+            'offset': lists_offset,
+            'productsLimit': PAGE_SIZE,
+            'productsOffset': products_offset,
+        },
+    )['user']['listsCreated']
 
-    collection_items = soup.find_all('li', {'class': 'elth-thumbnail by3'})
 
-    listes_data = {}
-    for item in collection_items:
-        category = item.find_all('span', {'class': 'elth-universe-label'})
-        overview = item.find_all('a', {'class': 'elth-thumbnail-title'})
+def add_products(elements, entries, verbose=False):
+    for entry in entries:
+        product = entry.get('product') or {}
+        elements[str(product['id'])] = {
+            'name': product.get('title'),
+            'url': product.get('url'),
+            'comment': entry.get('annotation'),
+        }
+        if verbose:
+            print('-   item n°{}: {}'.format(product['id'], product.get('title')))
 
-        link = overview[0].attrs['href']
 
-        item_id = int(link.rsplit('/')[-1])
+def parse_listes(user_name='wok', verbose=False):
+    data = {}
+    lists_offset = 0
 
-        listes_data[item_id] = {}
-        listes_data[item_id]['category'] = read_soup_result(category)
-        listes_data[item_id]['name'] = read_soup_result(overview)
-        listes_data[item_id]['link'] = link
+    while True:
+        result = fetch_lists_page(user_name, lists_offset)
+        items = result['items']
 
-        print(
-            'List n°{}: {}'.format(
-                item_id,
-                listes_data[item_id]['name'],
-            ),
-        )
+        for item in items:
+            item_id = str(item['id'])
+            products = item.get('products') or []
 
-        full_review_url = get_url_for_liste(
-            item_id_for_liste=item_id,
-            page_no_within_list=None,
-        )
-        num_pages = get_num_pages(full_review_url)
+            elements = {}
+            add_products(elements, products, verbose=verbose)
 
-        listes_data[item_id]['elements'] = {}
+            data[item_id] = {
+                'name': item.get('label'),
+                'link': item.get('url'),
+                'kind': get_kind(item.get('url')),
+                'category': item.get('listSubtype'),
+                'description': item.get('description'),
+                'elements': elements,
+                'products_are_truncated': len(products) == PAGE_SIZE,
+                'lists_offset': lists_offset,
+            }
 
-        for page_no_within_list in range(1, num_pages + 1):
             if verbose:
-                print(
-                    'Page n°{}/{}:'.format(
-                        page_no_within_list,
-                        num_pages,
-                    ),
-                )
+                print('List n°{}: {}'.format(item_id, item.get('label')))
 
-            current_url = get_url_for_liste(
-                item_id_for_liste=item_id,
-                page_no_within_list=page_no_within_list,
-            )
-            full_soup = BeautifulSoup(requests.get(current_url).content, 'lxml')
+        total = result.get('total') or 0
+        lists_offset += PAGE_SIZE
+        if not items or lists_offset >= total:
+            break
 
-            description = full_soup.find_all('div', {'data-rel': 'list-description'})
-            listes_data[item_id]['description'] = read_soup_result(description)
+    for item_id in list(data.keys()):
+        item = data[item_id]
+        lists_offset = item.pop('lists_offset')
+        truncated = item.pop('products_are_truncated')
+        if not truncated:
+            continue
 
-            review_items = full_soup.find_all('div', {'class': 'elli-content'})
+        products_offset = PAGE_SIZE
+        while True:
+            page = fetch_lists_page(user_name, lists_offset, products_offset)
+            products = page['items'][0].get('products') or []
+            add_products(item['elements'], products, verbose=verbose)
+            if len(products) < PAGE_SIZE:
+                break
+            products_offset += PAGE_SIZE
 
-            for review_item in review_items:
-                soup_content = review_item.find_all('a', {'class': 'elco-anchor'})
-                soup_comment = review_item.find_all(
-                    'div',
-                    {'class': 'elli-annotation-content'},
-                )
-
-                element = get_item_id(soup_content)
-                name = read_soup_result(soup_content)
-                comment = read_soup_result(soup_comment, simplify_text=False)
-
-                if verbose:
-                    print(
-                        '-   item n°{}: {}'.format(
-                            element,
-                            name,
-                        ),
-                    )
-
-                listes_data[item_id]['elements'][element] = {}
-                listes_data[item_id]['elements'][element]['name'] = name
-                listes_data[item_id]['elements'][element]['comment'] = comment
-
-    return listes_data
+    return data

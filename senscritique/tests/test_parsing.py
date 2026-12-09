@@ -3,214 +3,282 @@ import sys
 import unittest
 from unittest import mock
 
-from bs4 import BeautifulSoup
+import requests
 
+from senscritique import api
 from senscritique.__main__ import main as cli_main
 from senscritique.data_utils import get_save_filename
-from senscritique.parse_utils import get_item_id, get_num_pages, get_review_id
-from senscritique.process_collection import get_collection_url
-from senscritique.process_critiques import get_critiques_url, parse_critiques_page
-from senscritique.process_listes import get_listes_url, parse_listes_page
-from senscritique.utils import (
-    get_base_url,
-    get_url_for_liste,
-    improve_readability,
-    read_soup_result,
-)
-
-CRITIQUES_LIST_HTML = """
-<html><body>
-<article class="ere-review ere-box">
-  <button class="ere-review-overview" data-sc-review-id="42"></button>
-  <h3 class="d-heading2 ere-review-heading">A great game</h3>
-  <p class="ere-review-excerpt">An excerpt</p>
-  <span class="ere-review-gamesystem">PC</span>
-  <div class="elrua-useraction-action">4</div>
-  <a class="ere-review-anchor" href="/review/42"></a>
-  <footer class="ere-review-details"><time>2023-01-01</time></footer>
-</article>
-</body></html>
-"""
-
-CRITIQUE_FULL_HTML = """
-<html><body>
-<h1 class="rvi-cover-title">A great game (full title)</h1>
-<div class="d-grid-main">
-  <div class="rvi-review-content">Full review content</div>
-  <div data-rel="likebar" data-sc-positive-count="7" data-sc-negative-count="1"></div>
-</div>
-</body></html>
-"""
-
-LISTES_LIST_HTML = """
-<html><body>
-<li class="elth-thumbnail by3">
-  <span class="elth-universe-label">Films</span>
-  <a class="elth-thumbnail-title" href="/liste/top/123">My list</a>
-</li>
-</body></html>
-"""
-
-LISTE_PAGER_HTML = """
-<html><body>
-<a class="eipa-anchor" data-sc-pager-page="2"></a>
-</body></html>
-"""
-
-LISTE_PAGE_1_HTML = """
-<html><body>
-<div data-rel="list-description">A description</div>
-<div class="elli-content">
-  <a class="elco-anchor" id="product-title-777">First item</a>
-  <div class="elli-annotation-content">First comment</div>
-</div>
-</body></html>
-"""
-
-LISTE_PAGE_2_HTML = """
-<html><body>
-<div data-rel="list-description">A description</div>
-<div class="elli-content">
-  <a class="elco-anchor" id="product-title-888">Second item</a>
-  <div class="elli-annotation-content">Second comment</div>
-</div>
-</body></html>
-"""
+from senscritique.process_collection import parse_collection
+from senscritique.process_critiques import parse_critiques
+from senscritique.process_generic import parse_keyword
+from senscritique.process_listes import parse_listes
+from senscritique.utils import get_base_url
 
 
-def make_response(html):
-    response = mock.Mock()
-    response.content = html
-    return response
+class FakeResponse:
+    def __init__(self, payload, status_code=200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def json(self):
+        return self._payload
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise requests.HTTPError('HTTP {}'.format(self.status_code))
 
 
-def dispatch_critiques(url, **kwargs):
-    if 'critiques/page-' in url:
-        return make_response(CRITIQUES_LIST_HTML)
-    return make_response(CRITIQUE_FULL_HTML)
+def make_product(product_id, title):
+    return {
+        'id': product_id,
+        'url': '/film/{}/{}'.format(title.lower().replace(' ', '_'), product_id),
+        'title': title,
+        'originalTitle': None,
+        'yearOfProduction': 2000 + product_id,
+        'universe': 1,
+        'category': 'Film',
+        'rating': 7.5,
+        'gameSystems': [{'id': 1, 'label': 'PC'}],
+        'directors': [{'name': 'Some Director'}],
+        'authors': None,
+        'creators': None,
+        'developers': None,
+        'medias': {'picture': 'https://media.senscritique.com/pic.jpg'},
+        'otherUserInfos': {
+            'rating': 8,
+            'dateDone': '2023-01-01T00:00:00.000Z',
+            'isDone': True,
+            'isWished': False,
+            'review': None,
+        },
+    }
 
 
-def dispatch_listes(url, **kwargs):
-    if 'listes/all/all/likes/page-' in url:
-        return make_response(LISTES_LIST_HTML)
-    if url.endswith('/sc2/liste/123/'):
-        return make_response(LISTE_PAGER_HTML)
-    if 'page-1.ajax' in url:
-        return make_response(LISTE_PAGE_1_HTML)
-    return make_response(LISTE_PAGE_2_HTML)
+def make_collection_payload(products, total):
+    return {
+        'data': {
+            'user': {
+                'collection': {
+                    'total': total,
+                    'products': products,
+                },
+            },
+        },
+    }
 
 
-class TestUrls(unittest.TestCase):
-    def test_get_base_url(self):
-        self.assertEqual(get_base_url(), 'https://old.senscritique.com/')
-        self.assertEqual(get_base_url(user_name='wok'), 'https://old.senscritique.com/wok/')
-
-    def test_get_url_for_liste(self):
-        self.assertEqual(
-            get_url_for_liste(item_id_for_liste=123),
-            'https://old.senscritique.com/sc2/liste/123/',
-        )
-        self.assertEqual(
-            get_url_for_liste(item_id_for_liste=123, page_no_within_list=2),
-            'https://old.senscritique.com/sc2/liste/123/page-2.ajax',
-        )
-
-    def test_get_collection_url(self):
-        url = get_collection_url(user_name='wok', page_no=3)
-        self.assertTrue(url.startswith('https://old.senscritique.com/wok/collection/'))
-        self.assertTrue(url.endswith('page-3'))
-
-    def test_get_critiques_url(self):
-        self.assertEqual(
-            get_critiques_url(user_name='wok', page_no=2),
-            'https://old.senscritique.com/wok/critiques/page-2',
-        )
-
-    def test_get_listes_url(self):
-        self.assertEqual(
-            get_listes_url(user_name='wok', page_no=2),
-            'https://old.senscritique.com/wok/listes/all/all/likes/page-2',
-        )
+def make_reviews_payload(items):
+    return {'data': {'user': {'reviews': {'items': items}}}}
 
 
-class TestParseUtils(unittest.TestCase):
-    def test_get_item_id(self):
-        soup = BeautifulSoup('<a id="product-title-777">name</a>', 'lxml')
-        self.assertEqual(get_item_id(soup.find_all('a')), '777')
-
-    def test_get_review_id(self):
-        soup = BeautifulSoup('<button data-sc-review-id="42"></button>', 'lxml')
-        self.assertEqual(get_review_id(soup.find_all('button')), '42')
-
-    def test_get_num_pages(self):
-        with mock.patch('requests.get', return_value=make_response(LISTE_PAGER_HTML)):
-            self.assertEqual(get_num_pages('https://example.com'), 2)
-
-    def test_get_num_pages_without_pager(self):
-        with mock.patch('requests.get', return_value=make_response('<html></html>')):
-            self.assertEqual(get_num_pages('https://example.com'), 1)
-
-
-class TestUtils(unittest.TestCase):
-    def test_improve_readability(self):
-        self.assertEqual(improve_readability('a\nb\tc'), 'abc')
-
-    def test_read_soup_result_empty(self):
-        self.assertIsNone(read_soup_result([]))
-
-    def test_read_soup_result_single(self):
-        soup = BeautifulSoup('<p>hello</p>', 'lxml')
-        self.assertEqual(read_soup_result(soup.find_all('p')), 'hello')
-
-    def test_read_soup_result_multiple(self):
-        soup = BeautifulSoup('<p>a</p><p>b</p>', 'lxml')
-        self.assertEqual(read_soup_result(soup.find_all('p')), ['a', 'b'])
-
-    def test_read_soup_result_blank(self):
-        soup = BeautifulSoup('<p> </p>', 'lxml')
-        self.assertIsNone(read_soup_result(soup.find_all('p')))
+def make_review_payload(review_id):
+    return {
+        'data': {
+            'review': {
+                'id': review_id,
+                'title': 'A review',
+                'url': '/film/some_film/critique/{}'.format(review_id),
+                'bodyText': '<p>Full content</p>',
+                'rating': 9,
+                'dateCreation': '2017-09-25T03:46:12.000Z',
+                'author': {'username': 'wok'},
+                'product': {
+                    'id': 363185,
+                    'title': 'Fight Club',
+                    'url': '/film/fight_club/363185',
+                    'universe': 1,
+                    'rating': 8.1,
+                },
+            },
+        },
+    }
 
 
-class TestDataUtils(unittest.TestCase):
-    def test_get_save_filename(self):
-        filename = get_save_filename(user_name='wok', data_type='collection')
-        self.assertRegex(filename, re.compile(r'^\d{8}_wok_collection\.json$'))
+def make_lists_payload(listes, total=None):
+    return {'data': {'user': {'listsCreated': {'total': total if total is not None else len(listes), 'items': listes}}}}
 
 
-class TestParseCritiquesPage(unittest.TestCase):
-    def test_parse_critiques_page(self):
-        with mock.patch('requests.get', side_effect=dispatch_critiques):
-            data = parse_critiques_page(user_name='wok', page_no=1)
+def dispatch_graphql(url, json=None, headers=None, **kwargs):
+    query = json['query']
+    if 'collection(' in query:
+        from senscritique.process_collection import PAGE_SIZE
+
+        offset = json['variables']['offset']
+        total = PAGE_SIZE + 1
+        if offset == 0:
+            products = [
+                make_product(i, 'Film {}'.format(i)) for i in range(1, PAGE_SIZE + 1)
+            ]
+            return FakeResponse(make_collection_payload(products, total))
+        return FakeResponse(make_collection_payload([make_product(total, 'Last film')], total))
+    if 'reviews(' in query:
+        items = [{'id': 42, 'title': 'A review', 'url': '/film/x/critique/42'}]
+        return FakeResponse(make_reviews_payload(items))
+    if 'review(id' in query:
+        return FakeResponse(make_review_payload(json['variables']['id']))
+    if 'listsCreated(' in query:
+        lists_offset = json['variables']['offset']
+        products_offset = json['variables']['productsOffset']
+        if lists_offset > 0:
+            return FakeResponse(make_lists_payload([]))
+
+        entries = []
+        if products_offset == 0:
+            entries = [
+                {
+                    'annotation': 'A comment',
+                    'product': {'id': 777, 'title': 'First item', 'url': '/film/a/777'},
+                },
+            ]
+        elif products_offset == 1:
+            entries = [
+                {
+                    'annotation': None,
+                    'product': {'id': 888, 'title': 'Second item', 'url': '/film/b/888'},
+                },
+            ]
+
+        listes = [
+            {
+                'id': 123,
+                'label': 'My list',
+                'url': '/liste/my_list/123',
+                'listSubtype': 22,
+                'description': 'A description',
+                'products': entries,
+            },
+            {
+                'id': 999,
+                'label': 'My top 10',
+                'url': '/top/my_top_10/999',
+                'listSubtype': 24,
+                'description': None,
+                'products': [],
+            },
+        ]
+        return FakeResponse(make_lists_payload(listes))
+    raise AssertionError('Unexpected query: ' + query)
+
+
+class TestGraphqlClient(unittest.TestCase):
+    def test_graphql_query_success(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch('requests.post', return_value=FakeResponse({'data': {'ok': True}})):
+                self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
+
+    def test_graphql_query_errors(self):
+        payload = {'errors': [{'message': 'boom'}]}
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch('requests.post', return_value=FakeResponse(payload)):
+                with self.assertRaises(RuntimeError):
+                    api.graphql_query('{ ok }')
+
+    def test_graphql_query_retries_on_429(self):
+        responses = [
+            FakeResponse({}, status_code=429),
+            FakeResponse({'data': {'ok': True}}),
+        ]
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch.object(
+            api,
+            'BASE_RETRY_DELAY_SECONDS',
+            0,
+        ):
+            with mock.patch('requests.post', side_effect=responses) as mocked:
+                self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
+        self.assertEqual(mocked.call_count, 2)
+
+
+class TestParseCollection(unittest.TestCase):
+    def test_parse_collection_pagination_and_fields(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch('requests.post', side_effect=dispatch_graphql):
+                data = parse_collection(user_name='wok')
+
+        from senscritique.process_collection import PAGE_SIZE
+
+        self.assertEqual(len(data), PAGE_SIZE + 1)
+        first = data['1']
+        self.assertEqual(first['name'], 'Film 1')
+        self.assertEqual(first['item_type'], 'Film')
+        self.assertEqual(first['release_date'], 2001)
+        self.assertEqual(first['site_rating'], 7.5)
+        self.assertEqual(first['user_rating'], 8)
+        self.assertEqual(first['game_system'], 'PC')
+        self.assertEqual(first['author'], 'Some Director')
+        self.assertEqual(data[str(PAGE_SIZE + 1)]['name'], 'Last film')
+
+
+class TestParseCritiques(unittest.TestCase):
+    def test_parse_critiques(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch('requests.post', side_effect=dispatch_graphql):
+                data = parse_critiques(user_name='wok')
 
         self.assertEqual(len(data), 1)
         review = data['42']
-        self.assertEqual(review['title'], 'A great game')
-        self.assertEqual(review['excerpt'], 'An excerpt')
-        self.assertEqual(review['game_system'], 'PC')
-        self.assertEqual(review['rating'], '4')
-        self.assertEqual(review['link'], '/review/42')
-        self.assertEqual(review['date'], '2023-01-01')
-        self.assertEqual(review['full_title'], 'A great game (full title)')
-        self.assertEqual(review['content'], 'Full review content')
-        self.assertEqual(review['upvotes'], '7')
-        self.assertEqual(review['downvotes'], '1')
+        self.assertEqual(review['title'], 'A review')
+        self.assertEqual(review['rating'], 9)
+        self.assertEqual(review['link'], '/film/some_film/critique/42')
+        self.assertEqual(review['date'], '2017-09-25T03:46:12.000Z')
+        self.assertEqual(review['content'], '<p>Full content</p>')
+        self.assertEqual(review['full_title'], 'Fight Club')
 
 
-class TestParseListesPage(unittest.TestCase):
-    def test_parse_listes_page(self):
-        with mock.patch('requests.get', side_effect=dispatch_listes):
-            data = parse_listes_page(user_name='wok', page_no=1)
+class TestParseListes(unittest.TestCase):
+    def test_parse_listes(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch('requests.post', side_effect=dispatch_graphql):
+                data = parse_listes(user_name='wok')
 
-        self.assertEqual(len(data), 1)
-        liste = data[123]
-        self.assertEqual(liste['category'], 'Films')
+        self.assertEqual(len(data), 2)
+        liste = data['123']
         self.assertEqual(liste['name'], 'My list')
-        self.assertEqual(liste['link'], '/liste/top/123')
+        self.assertEqual(liste['link'], '/liste/my_list/123')
+        self.assertEqual(liste['kind'], 'list')
         self.assertEqual(liste['description'], 'A description')
-        self.assertEqual(set(liste['elements'].keys()), {'777', '888'})
         self.assertEqual(liste['elements']['777']['name'], 'First item')
-        self.assertEqual(liste['elements']['777']['comment'], 'First comment')
+        self.assertEqual(liste['elements']['777']['comment'], 'A comment')
+        self.assertEqual(data['999']['kind'], 'top')
+
+    def test_parse_listes_paginates_products(self):
+        import senscritique.process_listes as process_listes
+
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch.object(
+            process_listes,
+            'PAGE_SIZE',
+            1,
+        ):
+            with mock.patch('requests.post', side_effect=dispatch_graphql):
+                data = parse_listes(user_name='wok')
+
+        liste = data['123']
+        self.assertEqual(set(liste['elements'].keys()), {'777', '888'})
         self.assertEqual(liste['elements']['888']['name'], 'Second item')
+        self.assertNotIn('products_are_truncated', liste)
+        self.assertNotIn('lists_offset', liste)
+
+    def test_get_kind(self):
+        from senscritique.process_listes import get_kind
+
+        self.assertEqual(get_kind('/liste/foo/1'), 'list')
+        self.assertEqual(get_kind('/top/foo/1'), 'top')
+        self.assertEqual(get_kind('/top/resultats/foo/1'), 'poll')
+        self.assertEqual(get_kind(None), 'list')
+
+
+class TestParseKeyword(unittest.TestCase):
+    def test_unknown_keyword(self):
+        self.assertEqual(parse_keyword(user_name='wok', keyword='wrong_argument'), {})
+
+
+class TestUtils(unittest.TestCase):
+    def test_get_base_url(self):
+        self.assertEqual(get_base_url(), 'https://www.senscritique.com/')
+        self.assertEqual(get_base_url(user_name='wok'), 'https://www.senscritique.com/wok/')
+
+    def test_get_save_filename(self):
+        filename = get_save_filename(user_name='wok', data_type='collection')
+        self.assertRegex(filename, re.compile(r'^\d{8}_wok_collection\.json$'))
 
 
 class TestCli(unittest.TestCase):

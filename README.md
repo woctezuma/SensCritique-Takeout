@@ -7,6 +7,8 @@
 
 This repository contains Python code to export your data from [SensCritique.com](https://www.senscritique.com).
 
+Data is fetched through SensCritique's GraphQL API (`apollo.senscritique.com`), which the website itself uses. The legacy `old.senscritique.com` endpoint was shut down by SensCritique in November 2023.
+
 ## Installation
 
 The code is packaged for [PyPI](https://pypi.org/project/senscritique/), so that the installation consists in running:
