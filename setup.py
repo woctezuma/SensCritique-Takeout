@@ -30,8 +30,6 @@ setuptools.setup(
     install_requires=[
         'requests',
     ],
-    test_suite='nose.collector',
-    tests_require=['nose'],
     classifiers=[
         'Development Status :: 4 - Beta',
         'Topic :: Games/Entertainment',
