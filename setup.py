@@ -1,11 +1,16 @@
+import re
+
 import setuptools
 
 with open("README.md", "r") as fh:
     long_description = fh.read()
 
+with open("senscritique/__version__.py", "r") as fh:
+    version = re.search(r"__version__ = ['\"]([^'\"]+)['\"]", fh.read()).group(1)
+
 setuptools.setup(
     name='senscritique',
-    version='0.6.0',
+    version=version,
     author='Wok',
     author_email='wok@tuta.io',
     description='SensCritique Takeout on PyPI',
@@ -13,7 +18,9 @@ setuptools.setup(
     long_description=long_description,
     long_description_content_type="text/markdown",
     url='https://github.com/woctezuma/SensCritique-Takeout',
-    download_url='https://github.com/woctezuma/SensCritique-Takeout/archive/0.6.0.tar.gz',
+    download_url='https://github.com/woctezuma/SensCritique-Takeout/archive/'
+    + version
+    + '.tar.gz',
     packages=setuptools.find_packages(),
     entry_points={
         'console_scripts': [

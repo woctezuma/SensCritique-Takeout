@@ -6,6 +6,8 @@ from senscritique.data_utils import get_save_filename
 from senscritique.process_generic import parse_keyword
 from senscritique.utils import get_data_folder
 
+VALID_DATA_TYPES = ('collection', 'critiques', 'listes')
+
 
 def print_data(data, file_name=None):
     if file_name is None:
@@ -21,14 +23,12 @@ def print_data(data, file_name=None):
 
 
 def parse(user_name='wok', data_type='collection', verbose=False):
-    if data_type == 'collection':
-        data = parse_keyword(user_name=user_name, keyword='collection', verbose=verbose)
-    elif data_type == 'critiques':
-        data = parse_keyword(user_name=user_name, keyword='critiques', verbose=verbose)
-    elif data_type == 'listes':
-        data = parse_keyword(user_name=user_name, keyword='listes', verbose=verbose)
-    else:
-        data = {}
+    if data_type not in VALID_DATA_TYPES:
+        raise ValueError(
+            f'Unknown data_type {data_type!r}. Expected one of: {VALID_DATA_TYPES}.',
+        )
+
+    data = parse_keyword(user_name=user_name, keyword=data_type, verbose=verbose)
 
     return data
 

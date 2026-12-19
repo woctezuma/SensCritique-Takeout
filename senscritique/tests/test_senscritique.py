@@ -11,9 +11,8 @@ class TestSensCritiqueMethods(unittest.TestCase):
         return example_user_name
 
     def test_parse_with_wrong_arguments(self):
-        data = senscritique.parse(user_name='wok', data_type='wrong_argument')
-
-        self.assertEqual(len(data), 0)
+        with self.assertRaises(ValueError):
+            senscritique.parse(user_name='wok', data_type='wrong_argument')
 
     def test_parse_and_cache(self):
         # Download
