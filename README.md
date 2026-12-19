@@ -68,6 +68,19 @@ python -m senscritique wok collection
 
 The downloaded data is cached as a JSON file in the `data/` folder.
 
+## Tests
+
+```bash
+pip install pytest
+pytest
+```
+
+The test suite runs offline against mocked GraphQL responses. To also run a smoke test against the live SensCritique API:
+
+```bash
+SENS_CRITIQUE_LIVE=1 pytest
+```
+
 ## References
 
 - [Google Takeout](https://en.wikipedia.org/wiki/Google_Takeout)

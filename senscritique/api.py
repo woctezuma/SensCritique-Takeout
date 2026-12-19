@@ -15,13 +15,13 @@ HEADERS = {
     'Referer': WEBSITE_URL,
     'Origin': 'https://www.senscritique.com',
     'Content-Type': 'application/json',
-    'Authorization': 'null',
 }
 
 RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
 MAX_ATTEMPTS = 5
 BASE_RETRY_DELAY_SECONDS = 4
 MIN_REQUEST_INTERVAL_SECONDS = 2
+REQUEST_TIMEOUT_SECONDS = (5, 30)
 
 _last_request_time = 0.0
 
@@ -37,10 +37,21 @@ def throttle():
 def graphql_query(query, variables=None):
     payload = {'query': query, 'variables': variables or {}}
 
-    response = None
     for attempt in range(1, MAX_ATTEMPTS + 1):
         throttle()
-        response = requests.post(API_URL, json=payload, headers=HEADERS)
+        try:
+            response = requests.post(
+                API_URL,
+                json=payload,
+                headers=HEADERS,
+                timeout=REQUEST_TIMEOUT_SECONDS,
+            )
+        except requests.RequestException:
+            if attempt >= MAX_ATTEMPTS:
+                raise
+            time.sleep(BASE_RETRY_DELAY_SECONDS * attempt)
+            continue
+
         if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_ATTEMPTS:
             time.sleep(BASE_RETRY_DELAY_SECONDS * attempt)
             continue
