@@ -1,10 +1,12 @@
 import re
 import sys
 import unittest
+import warnings
 from unittest import mock
 
 import requests
 
+import senscritique
 from senscritique import api
 from senscritique.__main__ import main as cli_main
 from senscritique.data_utils import get_save_filename
@@ -298,6 +300,31 @@ class TestCli(unittest.TestCase):
         with mock.patch.object(sys, 'argv', argv):
             with self.assertRaises(SystemExit):
                 cli_main()
+
+
+class TestTakeout(unittest.TestCase):
+    def test_version_is_exposed(self):
+        self.assertRegex(senscritique.__version__, re.compile(r'^\d+\.\d+\.\d+$'))
+
+    def test_parse_with_unknown_data_type_raises(self):
+        with self.assertRaises(ValueError):
+            senscritique.parse(user_name='wok', data_type='wrong_argument')
+
+    def test_parse_keyword_warns_on_empty_result(self):
+        empty_parser = mock.Mock(return_value={})
+        with mock.patch.dict(
+            'senscritique.process_generic.PARSERS',
+            {'collection': empty_parser},
+        ):
+            with warnings.catch_warnings(record=True) as records:
+                warnings.simplefilter('always')
+                data = parse_keyword(user_name='Ghost', keyword='collection')
+
+        self.assertEqual(data, {})
+        empty_parser.assert_called_once()
+        self.assertTrue(
+            any('No collection found' in str(record.message) for record in records),
+        )
 
 
 if __name__ == '__main__':
