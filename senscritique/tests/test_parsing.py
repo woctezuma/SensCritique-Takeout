@@ -14,7 +14,6 @@ from senscritique.process_collection import parse_collection
 from senscritique.process_critiques import parse_critiques
 from senscritique.process_generic import parse_keyword
 from senscritique.process_listes import parse_listes
-from senscritique.utils import get_base_url
 
 
 class FakeResponse:
@@ -189,6 +188,43 @@ class TestGraphqlClient(unittest.TestCase):
                 self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
         self.assertEqual(mocked.call_count, 2)
 
+    def test_graphql_query_retries_on_connection_error(self):
+        responses = [
+            requests.ConnectionError('connection reset'),
+            FakeResponse({'data': {'ok': True}}),
+        ]
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch.object(
+            api,
+            'BASE_RETRY_DELAY_SECONDS',
+            0,
+        ):
+            with mock.patch('requests.post', side_effect=responses) as mocked:
+                self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
+        self.assertEqual(mocked.call_count, 2)
+
+    def test_graphql_query_gives_up_after_max_attempts(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch.object(
+            api,
+            'BASE_RETRY_DELAY_SECONDS',
+            0,
+        ):
+            with mock.patch(
+                'requests.post',
+                side_effect=requests.ConnectionError('down'),
+            ) as mocked:
+                with self.assertRaises(requests.ConnectionError):
+                    api.graphql_query('{ ok }')
+        self.assertEqual(mocked.call_count, api.MAX_ATTEMPTS)
+
+    def test_graphql_query_uses_timeout(self):
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0):
+            with mock.patch(
+                'requests.post',
+                return_value=FakeResponse({'data': {'ok': True}}),
+            ) as mocked:
+                api.graphql_query('{ ok }')
+        self.assertEqual(mocked.call_args.kwargs['timeout'], api.REQUEST_TIMEOUT_SECONDS)
+
 
 class TestParseCollection(unittest.TestCase):
     def test_parse_collection_pagination_and_fields(self):
@@ -273,11 +309,7 @@ class TestParseKeyword(unittest.TestCase):
         self.assertEqual(parse_keyword(user_name='wok', keyword='wrong_argument'), {})
 
 
-class TestUtils(unittest.TestCase):
-    def test_get_base_url(self):
-        self.assertEqual(get_base_url(), 'https://www.senscritique.com/')
-        self.assertEqual(get_base_url(user_name='wok'), 'https://www.senscritique.com/wok/')
-
+class TestDataUtils(unittest.TestCase):
     def test_get_save_filename(self):
         filename = get_save_filename(user_name='wok', data_type='collection')
         self.assertRegex(filename, re.compile(r'^\d{8}_wok_collection\.json$'))
