@@ -1,5 +1,8 @@
 import json
+import random
 import time
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 
 import requests
 
@@ -34,6 +37,29 @@ def throttle():
     _last_request_time = time.monotonic()
 
 
+def _get_retry_delay(attempt, response=None):
+    retry_after = (
+        response.headers.get('Retry-After') if response is not None else None
+    )
+    if retry_after:
+        try:
+            return max(0.0, float(retry_after))
+        except ValueError:
+            try:
+                retry_at = parsedate_to_datetime(retry_after)
+                if retry_at.tzinfo is None:
+                    retry_at = retry_at.replace(tzinfo=timezone.utc)
+                now = datetime.now(timezone.utc)
+                return max(0.0, (retry_at - now).total_seconds())
+            except (TypeError, ValueError):
+                pass
+
+    return (
+        BASE_RETRY_DELAY_SECONDS * attempt
+        + random.uniform(0, BASE_RETRY_DELAY_SECONDS)
+    )
+
+
 def graphql_query(query, variables=None):
     payload = {'query': query, 'variables': variables or {}}
 
@@ -49,11 +75,11 @@ def graphql_query(query, variables=None):
         except requests.RequestException:
             if attempt >= MAX_ATTEMPTS:
                 raise
-            time.sleep(BASE_RETRY_DELAY_SECONDS * attempt)
+            time.sleep(_get_retry_delay(attempt))
             continue
 
         if response.status_code in RETRYABLE_STATUS_CODES and attempt < MAX_ATTEMPTS:
-            time.sleep(BASE_RETRY_DELAY_SECONDS * attempt)
+            time.sleep(_get_retry_delay(attempt, response))
             continue
         response.raise_for_status()
         break

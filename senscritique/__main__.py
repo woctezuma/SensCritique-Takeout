@@ -1,8 +1,6 @@
 import argparse
 
-from senscritique.takeout import parse_and_cache
-
-DATA_TYPES = ['collection', 'critiques', 'listes']
+from senscritique.takeout import VALID_DATA_TYPES, parse_and_cache
 
 
 def main():
@@ -13,7 +11,7 @@ def main():
     parser.add_argument('user_name', help='SensCritique user name, e.g. wok')
     parser.add_argument(
         'data_type',
-        choices=DATA_TYPES,
+        choices=VALID_DATA_TYPES,
         help='Type of data to download: collection, critiques or listes',
     )
     parser.add_argument(
