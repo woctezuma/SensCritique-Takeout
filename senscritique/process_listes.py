@@ -49,7 +49,9 @@ def fetch_lists_page(user_name, lists_offset, products_offset=0):
 
 def add_products(elements, entries, verbose=False):
     for entry in entries:
-        product = entry.get('product') or {}
+        product = entry.get('product')
+        if not product:
+            continue
         elements[str(product['id'])] = {
             'name': product.get('title'),
             'url': product.get('url'),
@@ -103,7 +105,15 @@ def parse_listes(user_name='wok', verbose=False):
         products_offset = PAGE_SIZE
         while True:
             page = fetch_lists_page(user_name, lists_offset, products_offset)
-            products = page['items'][0].get('products') or []
+            page_item = next(
+                (entry for entry in page['items'] if str(entry['id']) == item_id),
+                None,
+            )
+            if page_item is None:
+                raise RuntimeError(
+                    f'List {item_id} disappeared while paginating its products.',
+                )
+            products = page_item.get('products') or []
             add_products(item['elements'], products, verbose=verbose)
             if len(products) < PAGE_SIZE:
                 break

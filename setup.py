@@ -28,14 +28,14 @@ setuptools.setup(
         ],
     },
     install_requires=[
-        'requests',
+        'requests>=2.31.0,<3',
     ],
+    license='MIT',
     classifiers=[
         'Development Status :: 4 - Beta',
         'Topic :: Games/Entertainment',
         "Programming Language :: Python :: 3",
         "Programming Language :: Python :: 3.15",
-        "License :: OSI Approved :: MIT License",
         "Operating System :: OS Independent",
         'Intended Audience :: End Users/Desktop',
         'Natural Language :: French',

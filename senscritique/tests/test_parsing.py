@@ -1,7 +1,11 @@
 import re
 import sys
+import tempfile
 import unittest
 import warnings
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+from pathlib import Path
 from unittest import mock
 
 import requests
@@ -13,13 +17,14 @@ from senscritique.data_utils import get_save_filename
 from senscritique.process_collection import parse_collection
 from senscritique.process_critiques import parse_critiques
 from senscritique.process_generic import parse_keyword
-from senscritique.process_listes import parse_listes
+from senscritique.process_listes import add_products, parse_listes
 
 
 class FakeResponse:
-    def __init__(self, payload, status_code=200):
+    def __init__(self, payload, status_code=200, headers=None):
         self._payload = payload
         self.status_code = status_code
+        self.headers = headers or {}
 
     def json(self):
         return self._payload
@@ -188,6 +193,39 @@ class TestGraphqlClient(unittest.TestCase):
                 self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
         self.assertEqual(mocked.call_count, 2)
 
+    def test_graphql_query_honors_retry_after(self):
+        responses = [
+            FakeResponse({}, status_code=429, headers={'Retry-After': '7'}),
+            FakeResponse({'data': {'ok': True}}),
+        ]
+        with mock.patch.object(api, 'MIN_REQUEST_INTERVAL_SECONDS', 0), mock.patch(
+            'senscritique.api.time.sleep',
+        ) as mocked_sleep:
+            with mock.patch('requests.post', side_effect=responses):
+                self.assertEqual(api.graphql_query('{ ok }'), {'ok': True})
+        mocked_sleep.assert_called_once_with(7.0)
+
+    def test_retry_delay_parses_http_date(self):
+        retry_at = datetime.now(timezone.utc) + timedelta(seconds=30)
+        response = FakeResponse(
+            {},
+            headers={'Retry-After': format_datetime(retry_at, usegmt=True)},
+        )
+
+        delay = api._get_retry_delay(1, response)
+
+        self.assertGreater(delay, 0)
+        self.assertLessEqual(delay, 30)
+
+    def test_retry_delay_includes_jitter(self):
+        with mock.patch.object(api, 'BASE_RETRY_DELAY_SECONDS', 4), mock.patch.object(
+            api.random,
+            'uniform',
+            return_value=1.5,
+        ) as mocked_uniform:
+            self.assertEqual(api._get_retry_delay(2), 9.5)
+        mocked_uniform.assert_called_once_with(0, 4)
+
     def test_graphql_query_retries_on_connection_error(self):
         responses = [
             requests.ConnectionError('connection reset'),
@@ -295,6 +333,56 @@ class TestParseListes(unittest.TestCase):
         self.assertNotIn('products_are_truncated', liste)
         self.assertNotIn('lists_offset', liste)
 
+    def test_parse_listes_paginates_non_first_list(self):
+        import senscritique.process_listes as process_listes
+
+        def entry(product_id):
+            return {
+                'annotation': None,
+                'product': {
+                    'id': product_id,
+                    'title': product_id,
+                    'url': '/film/{}'.format(product_id),
+                },
+            }
+
+        def fake_fetch(user_name, lists_offset, products_offset=0):
+            if products_offset == 0:
+                products_by_list = [[], [entry('b0')]]
+            elif products_offset == 1:
+                products_by_list = [[], [entry('b1')]]
+            else:
+                products_by_list = [[], []]
+            items = [
+                {'id': item_id, 'products': products}
+                for item_id, products in zip((1, 2), products_by_list)
+            ]
+            return {'total': 2, 'items': items}
+
+        with mock.patch.object(process_listes, 'PAGE_SIZE', 1), mock.patch.object(
+            process_listes,
+            'fetch_lists_page',
+            side_effect=fake_fetch,
+        ):
+            data = parse_listes(user_name='wok')
+
+        self.assertEqual(data['1']['elements'], {})
+        self.assertEqual(set(data['2']['elements']), {'b0', 'b1'})
+
+    def test_add_products_skips_null_products(self):
+        elements = {}
+        entries = [
+            {'annotation': None, 'product': None},
+            {
+                'annotation': None,
+                'product': {'id': 1, 'title': 'One', 'url': '/film/1'},
+            },
+        ]
+
+        add_products(elements, entries)
+
+        self.assertEqual(set(elements), {'1'})
+
     def test_get_kind(self):
         from senscritique.process_listes import get_kind
 
@@ -341,6 +429,38 @@ class TestTakeout(unittest.TestCase):
     def test_parse_with_unknown_data_type_raises(self):
         with self.assertRaises(ValueError):
             senscritique.parse(user_name='wok', data_type='wrong_argument')
+
+    def test_parse_and_cache_validates_data_type_on_cache_hit(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            filename = get_save_filename(
+                user_name='wok',
+                data_type='wrong_argument',
+            )
+            Path(tmp_dir, filename).write_text('{}', encoding='utf8')
+            with mock.patch(
+                'senscritique.takeout.get_data_folder',
+                return_value=tmp_dir + '/',
+            ):
+                with self.assertRaises(ValueError):
+                    senscritique.parse_and_cache(
+                        user_name='wok',
+                        data_type='wrong_argument',
+                    )
+
+    def test_print_data_creates_custom_parent(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output_path = Path(tmp_dir) / 'custom' / 'nested' / 'data.json'
+            default_folder = str(Path(tmp_dir) / 'default') + '/'
+            with mock.patch(
+                'senscritique.takeout.get_data_folder',
+                return_value=default_folder,
+            ):
+                senscritique.print_data({'key': 'value'}, str(output_path))
+
+            self.assertEqual(
+                output_path.read_text(encoding='utf8'),
+                '{"key": "value"}',
+            )
 
     def test_parse_keyword_warns_on_empty_result(self):
         empty_parser = mock.Mock(return_value={})
